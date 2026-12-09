@@ -35,6 +35,12 @@ type Superblock struct {
 	inoOfft  uint64
 	idTable  []uint32
 
+	// decompressed metadata blocks by their offset in the image (see
+	// tableReader.readBlock): every path lookup walks the same inode and
+	// directory blocks, decompressing them each time was most of an open's cost
+	metaCache map[int64]metaBlock
+	metaMu    sync.Mutex
+
 	Magic             uint32 // magic identifier
 	InodeCnt          uint32 // number of inodes in filesystem
 	ModTime           int32  // creation unix time as int32 (will stop working in 2038)

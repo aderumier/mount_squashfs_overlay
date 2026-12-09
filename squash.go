@@ -44,7 +44,7 @@ type SquashLayer struct {
 }
 
 // NewSquashLayer opens the archive and initialises both readers.
-// Both libraries take io.ReaderAt so they share the same *os.File safely.
+// Both libraries take io.ReaderAt so they share the same cached reader safely.
 func NewSquashLayer(path string) (*SquashLayer, error) {
 	f, err := os.Open(path)
 	if err != nil {
@@ -56,13 +56,17 @@ func NewSquashLayer(path string) (*SquashLayer, error) {
 		return nil, err
 	}
 
-	sb, err := karp.New(f)
+	// the image's pages cached in memory (an image on a network share: one
+	// round trip per metadata read otherwise, see cachedreader.go)
+	cached := newCachedReaderAt(f, info.Size())
+
+	sb, err := karp.New(cached)
 	if err != nil {
 		f.Close()
 		return nil, err
 	}
 
-	cq, err := caleb.NewReader(f)
+	cq, err := caleb.NewReader(cached)
 	if err != nil {
 		f.Close()
 		return nil, err

@@ -1,0 +1,69 @@
+diff --git a/vendor/github.com/KarpelesLab/squashfs/super.go b/vendor/github.com/KarpelesLab/squashfs/super.go
+index a50ff65..de9d7ec 100644
+--- a/vendor/github.com/KarpelesLab/squashfs/super.go
++++ b/vendor/github.com/KarpelesLab/squashfs/super.go
+@@ -35,6 +35,12 @@ type Superblock struct {
+ 	inoOfft  uint64
+ 	idTable  []uint32
+ 
++	// decompressed metadata blocks by their offset in the image (see
++	// tableReader.readBlock): every path lookup walks the same inode and
++	// directory blocks, decompressing them each time was most of an open's cost
++	metaCache map[int64]metaBlock
++	metaMu    sync.Mutex
++
+ 	Magic             uint32 // magic identifier
+ 	InodeCnt          uint32 // number of inodes in filesystem
+ 	ModTime           int32  // creation unix time as int32 (will stop working in 2038)
+diff --git a/vendor/github.com/KarpelesLab/squashfs/tablereader.go b/vendor/github.com/KarpelesLab/squashfs/tablereader.go
+index 97d5223..ee029b0 100644
+--- a/vendor/github.com/KarpelesLab/squashfs/tablereader.go
++++ b/vendor/github.com/KarpelesLab/squashfs/tablereader.go
+@@ -5,7 +5,16 @@ import (
+ 	"io"
+ )
+ 
+-// TODO add buf cache to allow multiple accesses to same block without re-reading
++// metaBlock is a decompressed metadata block and the offset of the block after it.
++type metaBlock struct {
++	data []byte
++	next int64
++}
++
++// metaCacheMax bounds the decompressed metadata blocks kept (8 KiB each): the
++// cache is emptied when it grows past it.
++const metaCacheMax = 16384
++
+ type tableReader struct {
+ 	sb    *Superblock
+ 	buf   []byte
+@@ -71,6 +80,16 @@ func (i *tableReader) readBlock() error {
+ 		}
+ 		i.offt = int64(i.sb.order.Uint64(buf))
+ 	}
++	// a block already decompressed (its bytes are only read, never written)
++	start := i.offt
++	i.sb.metaMu.Lock()
++	cached, ok := i.sb.metaCache[start]
++	i.sb.metaMu.Unlock()
++	if ok {
++		i.buf = cached.data
++		i.offt = cached.next
++		return nil
++	}
+ 	buf := make([]byte, 2)
+ 	_, err := i.sb.fs.ReadAt(buf, i.offt)
+ 	if err != nil {
+@@ -103,6 +122,12 @@ func (i *tableReader) readBlock() error {
+ 	}
+ 
+ 	i.buf = buf
++	i.sb.metaMu.Lock()
++	if i.sb.metaCache == nil || len(i.sb.metaCache) >= metaCacheMax {
++		i.sb.metaCache = make(map[int64]metaBlock)
++	}
++	i.sb.metaCache[start] = metaBlock{data: buf, next: i.offt}
++	i.sb.metaMu.Unlock()
+ 	//fmt.Printf("readBlock: offset=%d, compressedSize=%d, decompressedSize=%d\n", i.offt-int64(lenN)-2, lenN, len(buf))
+ 
+ 	return nil
