@@ -37,3 +37,6 @@ func Umount(mountpoint string) error {
 	}
 	return nil
 }
+
+// volumePrefix: Windows only (-volprefix).
+var volumePrefix string

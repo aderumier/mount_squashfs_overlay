@@ -24,6 +24,8 @@ func main() {
 	drive := flag.String("drive", "", "drive letter to mount at, e.g. Z:")
 	flag.String("extractionpath", "", "accepted for compatibility; ignored")
 	overlayPath := flag.String("overlay", "", "persistent writable overlay directory")
+	volPrefix := flag.String("volprefix", "", `Windows: network volume prefix (default \mount\<drive letter>: the drive is \\mount\<letter>, one Defender exclusion \\mount\ for every image)`)
+	local := flag.Bool("local", false, "Windows: mount as a local disk instead of a network drive")
 	flag.Usage = usage
 	flag.Parse()
 
@@ -97,6 +99,10 @@ func main() {
 	}
 
 	// Mount blocks until the filesystem is unmounted (i.e. this process is killed).
+	volumePrefix = *volPrefix
+	if volumePrefix == "" && !*local && len(driveLetter) == 2 && driveLetter[1] == ':' {
+		volumePrefix = `\mount\` + strings.ToLower(driveLetter[:1])
+	}
 	if err := Mount(sq, upperDir, driveLetter, *debug); err != nil {
 		fatalf("mount failed: %v", err)
 	}

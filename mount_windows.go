@@ -11,6 +11,10 @@ import (
 	"github.com/winfsp/go-winfsp/gofs"
 )
 
+// volumePrefix (-volprefix, e.g. `\wal\z`): the volume mounted as a network drive
+// (`\\wal\z`, its files addressable by that UNC path) instead of a local disk.
+var volumePrefix string
+
 // Mount mounts the overlay filesystem at the given Windows drive letter (e.g. "Z:").
 // This call blocks until the process receives an interrupt signal or is killed.
 func Mount(sq *SquashLayer, upperDir string, drive string, debug bool) error {
@@ -24,9 +28,16 @@ func Mount(sq *SquashLayer, upperDir string, drive string, debug bool) error {
 		fmt.Fprintf(os.Stderr, "Mounting with go-winfsp at %s ...\n", drive)
 	}
 
+	// the kernel's cache on (1 s, WinFsp's samples' value): games reading their files in small
+	// pieces (Chase H.Q. 2's models, 4 MB each: ~2 s apiece with every read sent here)
+	opts := []winfsp.Option{winfsp.FileInfoTimeout(1000)}
+	if volumePrefix != "" {
+		opts = append(opts, winfsp.VolumePrefix(volumePrefix))
+	}
 	ptfs, err := winfsp.Mount(
 		gofs.New(overlayFS),
 		drive,
+		opts...,
 	)
 	if err != nil {
 		return fmt.Errorf("WinFsp mount failed for %s: %w", drive, err)

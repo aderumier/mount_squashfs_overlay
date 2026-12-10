@@ -1649,6 +1649,7 @@ type option struct {
 	debug                    bool
 	sectorSize               uint16
 	sectorsPerAllocationUnit uint16
+	fileInfoTimeout          uint32
 }
 
 func newOption() *option {
@@ -1702,6 +1703,15 @@ func Debug(value bool) Option {
 func VolumePrefix(value string) Option {
 	return func(o *option) {
 		o.volumePrefix = value
+	}
+}
+
+// FileInfoTimeout sets how long (milliseconds) the kernel caches file information
+// and data: 0 (the default) sends every read to the file system, the cache manager
+// off.
+func FileInfoTimeout(ms uint32) Option {
+	return func(o *option) {
+		o.fileInfoTimeout = ms
 	}
 }
 
@@ -1959,6 +1969,7 @@ func Mount(
 	volumeParams.VolumeCreationTime =
 		*(*uint64)(unsafe.Pointer(&nowFiletime))
 	volumeParams.FileSystemAttribute = attributes
+	volumeParams.FileInfoTimeout = option.fileInfoTimeout
 	copy(volumeParams.Prefix[:], utf16Prefix)
 	copy(volumeParams.FileSystemName[:], utf16Name)
 
