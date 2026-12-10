@@ -135,3 +135,38 @@ func TestConstrainedPagingWriteStopsAtEndOfFile(t *testing.T) {
 		t.Fatalf("file %d bytes after the constrained write", len(got))
 	}
 }
+
+// A cached (constrained) paging write through a read-only open of an image file that
+// another open copied up and made larger is sized from the copy: it was cut at the
+// image file's size (a 3 MB DLL copied over a 19456-byte one was zeros from there to
+// 256 KiB).
+func TestLowerOpenFollowsLargerCopy(t *testing.T) {
+	ofs, upper := testOverlay(t)
+	fs := gofs.New(ofs)
+	var info winfsp.FSP_FSCTL_FILE_INFO
+	h, err := fs.(winfsp.BehaviourCreate).Create(nil, `\lower.txt`,
+		windows.FILE_OPEN<<24, windows.FILE_READ_DATA, 0, nil, 0, &info)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w, err := ofs.OpenFile(`\lower.txt`, os.O_RDWR, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := w.Truncate(0); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.Truncate(65536); err != nil {
+		t.Fatal(err)
+	}
+	w.Close()
+	page := bytes.Repeat([]byte{'y'}, 32768)
+	n, err := fs.(winfsp.BehaviourWrite).Write(nil, h, page, 0, false, true, &info)
+	if err != nil || n != len(page) {
+		t.Fatalf("constrained write through the image file's open: %d bytes, %v (want %d)", n, err, len(page))
+	}
+	got, _ := os.ReadFile(filepath.Join(upper, "lower.txt"))
+	if len(got) != 65536 || got[0] != 'y' || got[32767] != 'y' || got[32768] != 0 {
+		t.Fatalf("copy %d bytes, byte 32767 %q after the write", len(got), got[min(32767, len(got)-1)])
+	}
+}

@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/winfsp/go-winfsp/gofs"
@@ -38,6 +39,9 @@ type OverlayFileSystem struct {
 	squash   *SquashLayer
 	upperDir string
 	debug    bool
+	// upperGen counts the files that appeared in the upper layer (copied up, created,
+	// renamed): an open of the image's file checks for a copy only when it changed
+	upperGen atomic.Uint64
 }
 
 func (ofs *OverlayFileSystem) log(format string, v ...any) {
@@ -159,6 +163,7 @@ func (ofs *OverlayFileSystem) OpenFile(name string, flag int, perm os.FileMode) 
 			if err != nil {
 				return nil, err
 			}
+			ofs.upperGen.Add(1)
 			return &overlayFile{ofs: ofs, path: name, upper: f}, nil
 		}
 		return nil, os.ErrNotExist
@@ -189,13 +194,14 @@ func (ofs *OverlayFileSystem) OpenFile(name string, flag int, perm os.FileMode) 
 	}
 
 	// Read-only squashfs file.
+	gen := ofs.upperGen.Load()
 	sqf, err := ofs.squash.Open(name)
 	if err != nil {
 		ofs.log("OpenFile squash.Open err: %v", err)
 		return nil, err
 	}
 	ofs.log("OpenFile: %q opened from squashfs with size=%d", name, sqInfo.Size())
-	return &overlayFile{ofs: ofs, path: name, sqFile: sqf, sqInfo: sqInfo}, nil
+	return &overlayFile{ofs: ofs, path: name, sqFile: sqf, sqInfo: sqInfo, gen: gen}, nil
 }
 
 func (ofs *OverlayFileSystem) Mkdir(name string, perm os.FileMode) error {
@@ -271,6 +277,7 @@ func (ofs *OverlayFileSystem) Rename(source, target string) error {
 		if err := os.Rename(srcUp, dstUp); err != nil {
 			return ofs.logErr("Rename", source, err)
 		}
+		ofs.upperGen.Add(1)
 	} else {
 		// Source only in squashfs: CoW it to the new upper location.
 		if _, err := ofs.squash.Stat(source); err != nil {
@@ -389,6 +396,7 @@ func (ofs *OverlayFileSystem) copySquashToUpperAt(sqPath, destPath string) error
 		return err
 	}
 	
+	ofs.upperGen.Add(1)
 	ofs.log("copySquashToUpperAt: %q successfully copied to upper layer", sqPath)
 	return nil
 }
@@ -496,6 +504,7 @@ type overlayFile struct {
 	sqFile fs.File  // non-nil for read-only squashfs files
 	sqInfo fs.FileInfo
 	pos    int64 // read position tracking for squashfs files
+	gen    uint64 // the file system's upperGen when sqFile was last checked against the upper layer
 
 	// Directory-only: info when dir exists only in squashfs.
 	sqDirInfo fs.FileInfo
@@ -507,7 +516,44 @@ type overlayFile struct {
 
 var _ gofs.File = (*overlayFile)(nil)
 
+// followCopyUp switches an open of the image's file to the upper layer's copy when another
+// open copied the file up since: with Windows' cache on, WinFsp writes a file's cached
+// pages through any of its opens, and sizes the write from that open's file information.
+// Through an open still on the image's file (its size before the copy) a page write was
+// cut at the image file's size: a DLL copied over a smaller one of the image was zeros
+// from there to the end of the first 256 KiB written (Magician's Dead's I/O DLL, 19456
+// bytes in the image, the 3 MB payload copied over it: the game crashed).
+func (f *overlayFile) followCopyUp() {
+	if f.upper != nil || f.sqFile == nil || f.ofs.upperDir == "" {
+		return
+	}
+	gen := f.ofs.upperGen.Load()
+	if gen == f.gen {
+		return
+	}
+	f.gen = gen
+	up := f.ofs.upper(f.path)
+	if info, err := os.Lstat(up); err != nil || info.IsDir() {
+		return
+	}
+	uf, err := os.OpenFile(up, os.O_RDWR, 0644)
+	if err != nil {
+		if uf, err = os.Open(up); err != nil {
+			return
+		}
+	}
+	f.ofs.log("overlayFile %q: now the upper layer's copy (copied up by another open)", f.path)
+	if f.pos > 0 {
+		uf.Seek(f.pos, io.SeekStart)
+	}
+	f.sqFile.Close()
+	f.sqFile = nil
+	f.sqInfo = nil
+	f.upper = uf
+}
+
 func (f *overlayFile) Read(p []byte) (int, error) {
+	f.followCopyUp()
 	if f.upper != nil {
 		return f.upper.Read(p)
 	}
@@ -523,6 +569,7 @@ func (f *overlayFile) Read(p []byte) (int, error) {
 }
 
 func (f *overlayFile) ReadAt(p []byte, off int64) (int, error) {
+	f.followCopyUp()
 	if f.upper != nil {
 		return f.upper.ReadAt(p, off)
 	}
@@ -536,6 +583,7 @@ func (f *overlayFile) ReadAt(p []byte, off int64) (int, error) {
 }
 
 func (f *overlayFile) Write(p []byte) (int, error) {
+	f.followCopyUp()
 	if f.upper != nil {
 		return f.upper.Write(p)
 	}
@@ -547,6 +595,7 @@ func (f *overlayFile) Write(p []byte) (int, error) {
 
 func (f *overlayFile) WriteAt(p []byte, off int64) (int, error) {
 	f.ofs.log("overlayFile.WriteAt(%q, %d bytes at %d)", f.path, len(p), off)
+	f.followCopyUp()
 	if f.upper != nil {
 		return f.upper.WriteAt(p, off)
 	}
@@ -557,6 +606,7 @@ func (f *overlayFile) WriteAt(p []byte, off int64) (int, error) {
 }
 
 func (f *overlayFile) Seek(offset int64, whence int) (int64, error) {
+	f.followCopyUp()
 	if f.upper != nil {
 		return f.upper.Seek(offset, whence)
 	}
@@ -595,6 +645,7 @@ func (f *overlayFile) Close() error {
 
 func (f *overlayFile) Stat() (os.FileInfo, error) {
 	f.ofs.log("overlayFile.Stat(%q)", f.path)
+	f.followCopyUp()
 	if f.upper != nil {
 		info, err := f.upper.Stat()
 		if err == nil {
@@ -621,6 +672,7 @@ func (f *overlayFile) Sync() error {
 }
 
 func (f *overlayFile) Truncate(size int64) error {
+	f.followCopyUp()
 	f.ofs.log("overlayFile.Truncate(%q, %d)", f.path, size)
 	if f.upper != nil {
 		return f.upper.Truncate(size)
