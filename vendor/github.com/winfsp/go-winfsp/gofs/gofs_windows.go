@@ -190,7 +190,10 @@ func (fs *fileSystem) attributesFromSelfParentStats(
 	if mode.IsDir() {
 		attributes |= windows.FILE_ATTRIBUTE_DIRECTORY
 	} else if mode.IsRegular() {
-		attributes |= fs.readOnlyBitFromSelfParentStats(selfStat, parentStat)
+		// archive, as NTFS and Wine report the files copied
+		// onto a disk (games listing files keep only those)
+		attributes |= windows.FILE_ATTRIBUTE_ARCHIVE |
+			fs.readOnlyBitFromSelfParentStats(selfStat, parentStat)
 	}
 	if attributes == 0 {
 		attributes = windows.FILE_ATTRIBUTE_NORMAL
