@@ -928,7 +928,9 @@ func (f *fileMimicWrite) ConstrainedWriteAt(
 	if offset >= size {
 		return 0, nil
 	} else if offset+int64(len(b)) >= size {
-		b = b[:len(b)+int(size-offset)]
+		// up to the end of the file (a cached paging write
+		// covers whole pages past it)
+		b = b[:size-offset]
 	}
 	return f.WriteAt(b, offset)
 }

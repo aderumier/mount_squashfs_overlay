@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/winfsp/go-winfsp/gofs"
 )
@@ -41,7 +42,7 @@ type OverlayFileSystem struct {
 
 func (ofs *OverlayFileSystem) log(format string, v ...any) {
 	if ofs.debug {
-		fmt.Fprintf(os.Stderr, format+"\n", v...)
+		fmt.Fprintf(os.Stderr, time.Now().Format("15:04:05.000000 ")+format+"\n", v...)
 	}
 }
 
@@ -92,6 +93,12 @@ func (ofs *OverlayFileSystem) OpenFile(name string, flag int, perm os.FileMode) 
 	if isWrite && ofs.upperDir == "" {
 		return nil, os.ErrPermission
 	}
+	// a file opened write-only is opened for reading too: with Windows' cache on, its
+	// pages are read back through the same open (a program's write-only CreateFile
+	// failed with ERROR_ACCESS_DENIED once the data was written)
+	if flag&os.O_WRONLY != 0 {
+		flag = flag&^os.O_WRONLY | os.O_RDWR
+	}
 	up := ofs.upper(name)
 
 	// ── Upper layer ──
@@ -106,7 +113,15 @@ func (ofs *OverlayFileSystem) OpenFile(name string, flag int, perm os.FileMode) 
 			}
 			return &overlayFile{ofs: ofs, path: name, upper: f, isDir: true}, nil
 		}
-		// File exists in upper layer, use it
+		// File exists in upper layer, use it, opened read-write when it can be: with
+		// Windows' cache on, WinFsp writes a file's cached pages through any of its
+		// opens, a read-only one included (the data written by another open was lost:
+		// the write through the read-only handle failed)
+		if flag&(os.O_WRONLY|os.O_RDWR) == 0 {
+			if f, err := os.OpenFile(up, flag|os.O_RDWR, perm); err == nil {
+				return &overlayFile{ofs: ofs, path: name, upper: f}, nil
+			}
+		}
 		f, err := os.OpenFile(up, flag, perm)
 		if err != nil {
 			return nil, err
@@ -531,6 +546,7 @@ func (f *overlayFile) Write(p []byte) (int, error) {
 }
 
 func (f *overlayFile) WriteAt(p []byte, off int64) (int, error) {
+	f.ofs.log("overlayFile.WriteAt(%q, %d bytes at %d)", f.path, len(p), off)
 	if f.upper != nil {
 		return f.upper.WriteAt(p, off)
 	}
@@ -605,6 +621,7 @@ func (f *overlayFile) Sync() error {
 }
 
 func (f *overlayFile) Truncate(size int64) error {
+	f.ofs.log("overlayFile.Truncate(%q, %d)", f.path, size)
 	if f.upper != nil {
 		return f.upper.Truncate(size)
 	}
@@ -661,8 +678,12 @@ func (f *overlayFile) cowToUpper() error {
 		f.sqFile.Close()
 		f.sqFile = nil
 	}
-	if err := f.ofs.copySquashToUpper(f.path); err != nil {
-		return err
+	// already copied up by another open (a write through a read-only open of the
+	// image's file, WinFsp's cache writing through any open): its copy is the file
+	if _, err := os.Lstat(f.ofs.upper(f.path)); err != nil {
+		if err := f.ofs.copySquashToUpper(f.path); err != nil {
+			return err
+		}
 	}
 	uf, err := os.OpenFile(f.ofs.upper(f.path), os.O_RDWR, 0644)
 	if err != nil {

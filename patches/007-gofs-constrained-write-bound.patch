@@ -1,0 +1,15 @@
+diff --git a/vendor/github.com/winfsp/go-winfsp/gofs/gofs_windows.go b/vendor/github.com/winfsp/go-winfsp/gofs/gofs_windows.go
+index cd2dbe1..10139ae 100644
+--- a/vendor/github.com/winfsp/go-winfsp/gofs/gofs_windows.go
++++ b/vendor/github.com/winfsp/go-winfsp/gofs/gofs_windows.go
+@@ -928,7 +928,9 @@ func (f *fileMimicWrite) ConstrainedWriteAt(
+ 	if offset >= size {
+ 		return 0, nil
+ 	} else if offset+int64(len(b)) >= size {
+-		b = b[:len(b)+int(size-offset)]
++		// up to the end of the file (a cached paging write
++		// covers whole pages past it)
++		b = b[:size-offset]
+ 	}
+ 	return f.WriteAt(b, offset)
+ }

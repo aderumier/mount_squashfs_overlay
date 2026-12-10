@@ -40,3 +40,5 @@ func Umount(mountpoint string) error {
 
 // volumePrefix: Windows only (-volprefix).
 var volumePrefix string
+
+var fileInfoTimeout uint

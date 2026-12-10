@@ -6,13 +6,14 @@
 # Build targets:
 #   make              – build mount.exe
 #   make vendor       – go mod vendor + apply patches
+#   make test-win     – overlay tests (Windows build run under Wine)
 #   make clean        – remove built binary
 
 BINARY      := mount.exe
 GOOS        := windows
 GOARCH      := amd64
 
-.PHONY: all vendor clean help winres
+.PHONY: all vendor clean help winres test-win
 
 all: $(BINARY)
 
@@ -46,6 +47,14 @@ $(BINARY): vendor/modules.txt $(shell find . -path ./vendor -prune -o -name '*.g
 	go build -tags "xz zstd" -ldflags="-s -w" -trimpath -o $(BINARY) .
 	@echo "Done: $(BINARY)"
 
+# ── Tests: the overlay is Windows code, run under Wine on a mksquashfs image ──
+test-win: vendor/modules.txt
+	rm -rf testdata/src testdata/test.squashfs && mkdir -p testdata/src
+	for i in $$(seq 2000); do printf 0123456789; done > testdata/src/lower.txt
+	mksquashfs testdata/src testdata/test.squashfs -noappend -quiet >/dev/null
+	CGO_ENABLED=0 GOOS=$(GOOS) GOARCH=$(GOARCH) WINEDEBUG=-all \
+	go test -tags "xz zstd" -exec wine -run 'Test' .
+
 # ── Housekeeping ───────────────────────────────────────────────────────────
 clean:
 	rm -f $(BINARY)
@@ -55,4 +64,5 @@ help:
 	@echo "Targets:"
 	@echo "  make          build mount.exe (vendors automatically if needed)"
 	@echo "  make vendor   go mod vendor + apply patches/"
+	@echo "  make test-win overlay tests under Wine"
 	@echo "  make clean    remove binary"

@@ -15,6 +15,14 @@ import (
 // (`\\wal\z`, its files addressable by that UNC path) instead of a local disk.
 var volumePrefix string
 
+// fileInfoTimeout (-fileinfotimeout, ms): how long Windows caches file information,
+// infinite by default: the image never changes and every write of the overlay goes
+// through the mount, so Windows' cache stays right. With a finite timeout (even 1 s)
+// the cache manager sent every read to the file system: 50 us per read instead of a
+// few, and a game reading its archives in 3000-byte pieces (Gouketsuji Ichizoku, Type
+// X2) loaded for minutes.
+var fileInfoTimeout uint = 0xFFFFFFFF
+
 // Mount mounts the overlay filesystem at the given Windows drive letter (e.g. "Z:").
 // This call blocks until the process receives an interrupt signal or is killed.
 func Mount(sq *SquashLayer, upperDir string, drive string, debug bool) error {
@@ -30,7 +38,7 @@ func Mount(sq *SquashLayer, upperDir string, drive string, debug bool) error {
 
 	// the kernel's cache on (1 s, WinFsp's samples' value): games reading their files in small
 	// pieces (Chase H.Q. 2's models, 4 MB each: ~2 s apiece with every read sent here)
-	opts := []winfsp.Option{winfsp.FileInfoTimeout(1000)}
+	opts := []winfsp.Option{winfsp.FileInfoTimeout(uint32(fileInfoTimeout))}
 	if volumePrefix != "" {
 		opts = append(opts, winfsp.VolumePrefix(volumePrefix))
 	}

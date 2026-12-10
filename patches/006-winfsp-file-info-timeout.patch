@@ -1,0 +1,36 @@
+diff --git a/vendor/github.com/winfsp/go-winfsp/host_windows.go b/vendor/github.com/winfsp/go-winfsp/host_windows.go
+index bedddc1..7fc9b3d 100644
+--- a/vendor/github.com/winfsp/go-winfsp/host_windows.go
++++ b/vendor/github.com/winfsp/go-winfsp/host_windows.go
+@@ -1649,6 +1649,7 @@ type option struct {
+ 	debug                    bool
+ 	sectorSize               uint16
+ 	sectorsPerAllocationUnit uint16
++	fileInfoTimeout          uint32
+ }
+ 
+ func newOption() *option {
+@@ -1705,6 +1706,15 @@ func VolumePrefix(value string) Option {
+ 	}
+ }
+ 
++// FileInfoTimeout sets how long (milliseconds) the kernel caches file information
++// and data: 0 (the default) sends every read to the file system, the cache manager
++// off.
++func FileInfoTimeout(ms uint32) Option {
++	return func(o *option) {
++		o.fileInfoTimeout = ms
++	}
++}
++
+ // FileSystemName sets the file system's type for display.
+ func FileSystemName(value string) Option {
+ 	return func(o *option) {
+@@ -1959,6 +1969,7 @@ func Mount(
+ 	volumeParams.VolumeCreationTime =
+ 		*(*uint64)(unsafe.Pointer(&nowFiletime))
+ 	volumeParams.FileSystemAttribute = attributes
++	volumeParams.FileInfoTimeout = option.fileInfoTimeout
+ 	copy(volumeParams.Prefix[:], utf16Prefix)
+ 	copy(volumeParams.FileSystemName[:], utf16Name)
+ 

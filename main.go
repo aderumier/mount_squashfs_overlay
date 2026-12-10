@@ -26,6 +26,7 @@ func main() {
 	overlayPath := flag.String("overlay", "", "persistent writable overlay directory")
 	volPrefix := flag.String("volprefix", "", `Windows: network volume prefix (default \mount\<drive letter>: the drive is \\mount\<letter>, one Defender exclusion \\mount\ for every image)`)
 	local := flag.Bool("local", false, "Windows: mount as a local disk instead of a network drive")
+	flag.UintVar(&fileInfoTimeout, "fileinfotimeout", fileInfoTimeout, "Windows: file information cache time in ms (0: no cache, 4294967295: infinite)")
 	flag.Usage = usage
 	flag.Parse()
 
