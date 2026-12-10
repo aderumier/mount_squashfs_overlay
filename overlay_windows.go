@@ -132,6 +132,9 @@ func (ofs *OverlayFileSystem) OpenFile(name string, flag int, perm os.FileMode) 
 		// File doesn't exist in either layer (or is whited-out).
 		// Only create if O_CREATE is explicitly set.
 		if flag&os.O_CREATE != 0 {
+			if err := ofs.parentsAreDirs(name); err != nil {
+				return nil, ofs.logErr("OpenFile", name, err)
+			}
 			ofs.log("OpenFile: %q creating new file in upper", name)
 			if err := os.MkdirAll(filepath.Dir(up), 0755); err != nil {
 				return nil, err
@@ -184,6 +187,12 @@ func (ofs *OverlayFileSystem) Mkdir(name string, perm os.FileMode) error {
 	ofs.log("Mkdir: %q perm=%o", name, perm)
 	if ofs.upperDir == "" {
 		return ofs.logErr("Mkdir", name, os.ErrPermission)
+	}
+	if err := ofs.parentsAreDirs(name); err != nil {
+		return ofs.logErr("Mkdir", name, err)
+	}
+	if info, err := ofs.Stat(name); err == nil && !info.IsDir() {
+		return ofs.logErr("Mkdir", name, os.ErrExist)
 	}
 	up := ofs.upper(name)
 	if err := os.MkdirAll(up, perm|0111); err != nil {
@@ -267,6 +276,27 @@ func (ofs *OverlayFileSystem) Rename(source, target string) error {
 }
 
 // ── Whiteout helpers ──────────────────────────────────────────────────
+
+// parentsAreDirs checks that every ancestor of name is a directory of the
+// merged view, as a real file system requires before creating an entry: the
+// upper directories made with MkdirAll would otherwise turn a lower file into
+// a directory. Left 4 Dead Survivors created "left4dead2.exe\platform\config"
+// and its own executable then disappeared from the drive.
+func (ofs *OverlayFileSystem) parentsAreDirs(name string) error {
+	dir := filepath.Dir(name)
+	for dir != "/" && dir != "\\" && dir != "." && dir != "" {
+		info, err := ofs.Stat(dir)
+		if err != nil || !info.IsDir() {
+			return os.ErrNotExist
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			break
+		}
+		dir = parent
+	}
+	return nil
+}
 
 func (ofs *OverlayFileSystem) hasWhiteout(name string) bool {
 	if name == "/" || name == "\\" || name == "." {
